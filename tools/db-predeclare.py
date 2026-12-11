@@ -93,7 +93,9 @@ class MetricqDbPreregister(metricq.Agent):
         data_url = URL(self._management_url).with_path(self.data_vhost)
 
         self.queue_manager = QueueManager(
-            data_connection=await self.make_connection(str(data_url)),
+            data_connection=await self.make_connection(
+                str(data_url), connection_name="data connection {}".format(self.token)
+            ),
             config_db=await self.config_db(),
         )
 

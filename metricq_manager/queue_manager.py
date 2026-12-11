@@ -351,10 +351,10 @@ class QueueManager:
             The ``queue`` must have been declared on the provided ``channel``!
 
         """
-        assert queue.channel is channel.channel, (
+        assert queue.channel is channel, (
             "Metrics must be bound to a queue using the *SAME* channel the queue was declared with. "
             "This is a BUG! "
-            f"(queue.channel={queue.channel!r}, channel.channel={channel.channel!r})"
+            f"(queue.channel={queue.channel!r}, channel={channel!r})"
         )
 
         logger.info("Binding metrics to queue {!r} on exchange {!r}", queue, exchange)
