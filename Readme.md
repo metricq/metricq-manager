@@ -14,10 +14,6 @@ after their configuration changed without needing to restart the database.
 
 ## Deployment with Docker
 
-### Prerequisites
-This needs the metricq-python docker image present on the deployment system
-- run `make docker` in MetricQ main repository
-
 ### Build an image of the manager itself
 
 The configuration of the is passed as build arguments:
