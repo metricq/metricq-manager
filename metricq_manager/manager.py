@@ -347,7 +347,9 @@ class Manager(Agent):
         )
 
         logger.info("establishing data connection to {}", self.data_url)
-        data_connection = await self.make_connection(self.data_url)
+        data_connection = await self.make_connection(
+            self.data_url, connection_name="data connection {}".format(self.token)
+        )
 
         assert self.couchdb_db_config is not None
         self.queue_manager = QueueManager(

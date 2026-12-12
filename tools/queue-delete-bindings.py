@@ -85,7 +85,9 @@ class MetricQDeleteBindings(metricq.Agent):
 
         data_url = URL(self._management_url).with_path(self.data_vhost)
 
-        self.data_connection = await self.make_connection(str(data_url))
+        self.data_connection = await self.make_connection(
+            str(data_url), connection_name="data connection {}".format(self.token)
+        )
 
     async def fetch_queue_bindings(
         self, http_session: ClientSession, exchange: str, queue: str
