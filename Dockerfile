@@ -12,7 +12,7 @@ ENV PATH=/opt/venv/bin:$PATH
 COPY . /src
 WORKDIR /src
 
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir '.'
 
 
 FROM python:3.13-slim-trixie

@@ -35,21 +35,18 @@ def data_connection() -> RobustConnection:
 
 
 async def test_close(empty_db):
-    async def close():
-        pass
-
-    async def channel(self):
-        assert (
-            False
-        ), "No channel should be opened unless QueueManager.channel() is called"
-
-    data_connection = create_autospec(
-        RobustConnection, spec_set=True, close=close, channel=channel
+    data_connection = create_autospec(RobustConnection, spec_set=True)
+    data_connection.close = AsyncMock()
+    data_connection.channel = AsyncMock(
+        side_effect=AssertionError(
+            "No channel should be opened unless QueueManager.channel() is called"
+        )
     )
     manager = QueueManager(data_connection=data_connection, config_db=empty_db)
 
     await manager.close()
     data_connection.close.assert_called_once()
+    data_connection.channel.assert_not_called()
 
 
 async def test_read_config(data_connection, mocker: MockFixture):
