@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  # setup.cfg pins only lower bounds and compatible ranges, so this mostly
+  # reports releases outside them (e.g. a new metricq major)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  # the base image python:3.13-slim-trixie; patch releases arrive through
+  # the nightly rebuild, this proposes new Python versions
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
