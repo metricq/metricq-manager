@@ -31,18 +31,19 @@ import asyncio
 import logging
 from typing import List, Optional, Tuple
 from urllib.parse import quote
-from aio_pika import Channel, Exchange, RobustConnection, RobustChannel
 
 import aiohttp
 import click
 import click_completion
 import click_log
 import metricq
+from aio_pika import Channel, Exchange, RobustChannel, RobustConnection
 from aiohttp.client import ClientSession
 from pamqp.specification import AMQPChannelError
+from yarl import URL
+
 from metricq_manager.manager import Metric
 from metricq_manager.queue_manager import ExchangeName
-from yarl import URL
 
 logger = metricq.get_logger()
 logger.setLevel(logging.WARN)

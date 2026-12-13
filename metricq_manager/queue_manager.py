@@ -29,14 +29,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from aio_pika import (
-    Exchange,
-    ExchangeType,
-    Message,
-    Queue,
-    RobustChannel,
-    RobustConnection,
-)
+from aio_pika import Exchange, ExchangeType, Message, RobustChannel, RobustConnection
+from aio_pika.abc import AbstractQueue, AbstractRobustQueue
 from aio_pika.exceptions import AMQPChannelError, ChannelClosed
 from aiocouch.database import Database, NotFoundError
 from metricq import get_logger
@@ -47,8 +41,9 @@ logger = get_logger(__name__)
 
 Seconds = Union[int, float]
 
-HreqQueue = Queue
-DataQueue = Queue
+# queues declared on a RobustChannel
+HreqQueue = AbstractRobustQueue
+DataQueue = AbstractRobustQueue
 
 ExchangeName = str
 DataExchange = ExchangeName
@@ -151,7 +146,7 @@ class QueueManager:
         arguments: Dict[str, Any],
         auto_delete: bool = False,
         durable: bool = False,
-    ) -> Queue:
+    ) -> AbstractRobustQueue:
         """Declare a new queue."""
 
         # transient non-exclusive queues are deprecated
@@ -261,9 +256,9 @@ class QueueManager:
         Returns:
             A :class:`ConfigParser` for structured access to the configuration.
         """
-        config = {}
+        config: Dict[str, Any] = {}
         try:
-            config = (await self.config[client_token]).data
+            config = (await self.config[client_token]).data or {}
         except NotFoundError:
             if not allow_missing:
                 raise
@@ -340,7 +335,7 @@ class QueueManager:
     async def _bind_metrics(
         self,
         metrics: List[str],
-        queue: Queue,
+        queue: AbstractQueue,
         exchange: ExchangeName,
         *,
         channel: RobustChannel,

@@ -24,5 +24,17 @@ exclude = '''
 )
 '''
 
+[tool.isort]
+# keep isort and black from reformatting each other's imports
+profile = "black"
+
+[tool.mypy]
+files = ["metricq_manager"]
+
+[[tool.mypy.overrides]]
+# dependencies without type information; systemd is optional (journallogger)
+module = ["aiomonitor", "click_completion", "click_log", "systemd", "systemd.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

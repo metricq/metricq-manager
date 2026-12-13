@@ -302,6 +302,14 @@ class ConfigParser:
                     max_in_memory_bytes,
                 )
                 return None
+        else:
+            logger.warning(
+                "Client {!r} has queue bytes-in-memory limit which is not an integer: got {} of type {!r}",
+                self.client_token,
+                max_in_memory_bytes,
+                type(max_in_memory_bytes),
+            )
+            return None
 
     def quorum_max_in_memory_length(self) -> Optional[int]:
         max_in_memory_length: Any = self.get(f"{self.role}-max-in-memory-length")
@@ -317,6 +325,14 @@ class ConfigParser:
                     max_in_memory_length,
                 )
                 return None
+        else:
+            logger.warning(
+                "Client {!r} has maximum number of in-memory messages which is not an integer: got {} of type {!r}",
+                self.client_token,
+                max_in_memory_length,
+                type(max_in_memory_length),
+            )
+            return None
 
     def quorum_arguments(self) -> Iterator[Tuple[str, Any]]:
         """An iterator over `key-value` pairs of arguments for queues of type

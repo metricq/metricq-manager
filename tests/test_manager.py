@@ -1,4 +1,5 @@
 from typing import List, Union
+
 import pytest
 
 from metricq_manager.manager import Manager, Metric, MetricInputAlias
