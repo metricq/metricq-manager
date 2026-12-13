@@ -1,0 +1,58 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    services:
+      # the metadata index tests create and delete their own databases
+      couchdb:
+        image: couchdb:3
+        env:
+          COUCHDB_USER: admin
+          COUCHDB_PASSWORD: admin
+        ports:
+          - 5984:5984
+    env:
+      METRICQ_TEST_COUCHDB_URL: http://admin:admin@localhost:5984
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: setup.cfg
+
+      - name: Install
+        run: pip install ".[test]"
+
+      - name: Wait for CouchDB
+        run: |
+          for i in $(seq 30); do
+            curl -fs http://localhost:5984/_up && exit 0
+            sleep 2
+          done
+          echo "CouchDB did not start" >&2
+          exit 1
+
+      - name: Set up CouchDB as a single node
+        # creates _users and _replicator, as the MetricQ development setup does
+        run: |
+          curl -fs -X POST -H "Content-Type: application/json" \
+            http://admin:admin@localhost:5984/_cluster_setup \
+            -d '{"action": "enable_single_node", "username": "admin", "password": "admin", "bind_address": "0.0.0.0", "port": 5984, "singlenode": true}'
+
+      - name: pytest
+        # -rs lists skipped tests; none should be skipped here
+        run: python -m pytest -rs
