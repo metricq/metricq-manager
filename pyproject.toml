@@ -24,5 +24,9 @@ exclude = '''
 )
 '''
 
+[tool.isort]
+# keep isort and black from reformatting each other's imports
+profile = "black"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
