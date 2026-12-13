@@ -1,0 +1,35 @@
+name: Lint
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: black and isort
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: setup.cfg
+
+      # only the formatters: their configuration is in pyproject.toml, the
+      # package itself is not needed
+      - name: Install black and isort
+        run: pip install black isort
+
+      - name: black
+        run: black --check --diff metricq_manager tests tools
+
+      - name: isort
+        run: isort --check-only --diff metricq_manager tests tools
