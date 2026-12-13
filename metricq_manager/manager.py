@@ -23,7 +23,6 @@ import datetime
 import logging
 import re
 import time
-from collections import Counter
 from contextlib import suppress
 from itertools import islice
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, Union
@@ -38,6 +37,14 @@ from metricq import Agent, rpc_handler
 from metricq.logging import get_logger
 from yarl import URL
 
+from .metadata_index import (
+    MetadataIndex,
+    Scope,
+    filter_conditions,
+    optional_bool,
+    page,
+    states_for,
+)
 from .queue_manager import DataQueueName, HreqQueueName, QueueManager
 
 Metric = str
@@ -149,6 +156,7 @@ class Manager(Agent):
 
         self.couchdb_db_config = None
         self.couchdb_db_metadata = None
+        self.metadata_index: Optional[MetadataIndex] = None
 
         # TODO if this proves to be reliable, remove the option
         self._subscription_autodelete = True
@@ -190,36 +198,6 @@ class Manager(Agent):
             return query
 
         raise AttributeError('unsupported search mode "{}"'.format(mode))
-
-    def _build_metadata_selector(self, filter_=None, search=None):
-        selector = {"historic": True}
-
-        if filter_:
-            for key, value in filter_.items():
-                if isinstance(value, list):
-                    selector[key] = {"$in": [str(v) for v in value]}
-                else:
-                    selector[key] = {"$eq": str(value)}
-
-        if search:
-            fields = search["fields"]
-            regex = search["regex"]
-            field_selectors = [{field: {"$regex": regex}} for field in fields]
-            if len(field_selectors) == 1:
-                selector.update(field_selectors[0])
-            else:
-                selector["$or"] = field_selectors
-
-        return selector
-
-    async def _find_metadata(self, selector, limit=None, skip=0):
-        kwargs = {}
-        if limit is not None:
-            kwargs["limit"] = limit
-        if skip:
-            kwargs["skip"] = skip
-        async for doc in self.couchdb_db_metadata.find(selector, **kwargs):
-            yield doc
 
     async def connect_couchdb(self):
         self.couchdb_client = CouchDB(
@@ -314,6 +292,26 @@ class Manager(Agent):
                 }
             }""",
             exists_ok=True,
+        )
+
+        self.metadata_index = MetadataIndex(
+            self.couchdb_db_metadata, self.FILTERABLE_FIELDS, self.SEARCHABLE_FIELDS
+        )
+        await self.metadata_index.create_views()
+        self._metadata_index_warm_up = asyncio.create_task(
+            self._warm_up_metadata_index()
+        )
+
+    async def _warm_up_metadata_index(self):
+        assert self.metadata_index is not None
+        start = time.time()
+        try:
+            await self.metadata_index.warm_up()
+        except Exception:
+            logger.exception("Failed to build the metadata search index")
+            return
+        logger.info(
+            "Metadata search index is ready (took {:.3f} seconds)", time.time() - start
         )
 
     async def connect(self):
@@ -619,65 +617,165 @@ class Manager(Agent):
         response = {"metric_list": metric_list}
         return response
 
-    @rpc_handler("metrics.resolve")
-    async def handle_metrics_resolve(
-        self, from_token, filter=None, limit=200, offset=0, **body
-    ):
-        if filter is None:
-            filter = {}
-        if not isinstance(filter, dict):
-            raise AttributeError('"filter" must be an object')
-        self._validate_filter_keys(filter)
-
+    @staticmethod
+    def _validate_paging(limit, offset=0):
         if limit is not None and (not isinstance(limit, int) or limit < 0):
             raise AttributeError('"limit" must be a non-negative integer or null')
         if not isinstance(offset, int) or offset < 0:
             raise AttributeError('"offset" must be a non-negative integer')
 
-        selector = self._build_metadata_selector(filter_=filter)
-        metrics = []
-        async for doc in self._find_metadata(selector, limit=limit, skip=offset):
-            metrics.append(
-                {
-                    "name": doc.id,
-                    "metadata": doc.json,
-                }
-            )
+    async def _database_metrics(self, database: str) -> List[Metric]:
+        """Names of the metrics in a database configuration"""
+        try:
+            config = await self.read_config(database)
+        except NotFoundError:
+            raise AttributeError('unknown database "{}"'.format(database))
+        metrics = config.get("metrics", {})
+        if isinstance(metrics, dict):
+            return list(metrics)
+        if isinstance(metrics, list):
+            return self.parse_db_bindings(metrics)[1]
+        raise AttributeError('database "{}" has no metric list'.format(database))
 
-        return {"metrics": metrics}
+    async def _metadata_scope(
+        self,
+        filter_=None,
+        historic=True,
+        states=None,
+        archived=None,
+        hidden=None,
+        names=None,
+        database=None,
+        missing=None,
+    ) -> Scope:
+        """The metrics selected by the common arguments of metrics.resolve,
+        metrics.suggest and metrics.search"""
+        if filter_ is None:
+            filter_ = {}
+        if not isinstance(filter_, dict):
+            raise AttributeError('"filter" must be an object')
+        self._validate_filter_keys(filter_)
+        scope = Scope(
+            states=states_for(historic, states),
+            conditions=filter_conditions(filter_),
+            archived=optional_bool(archived, "archived"),
+            hidden=optional_bool(hidden, "hidden"),
+        )
+        if missing is not None:
+            if not isinstance(missing, list) or not all(
+                field in self.FILTERABLE_FIELDS for field in missing
+            ):
+                raise AttributeError('"missing" must be a list of filterable fields')
+            scope.missing = list(missing)
+        if names is not None:
+            if not isinstance(names, list) or not all(
+                isinstance(name, str) for name in names
+            ):
+                raise AttributeError('"names" must be a list of strings')
+            scope.names = set(names)
+        if database is not None:
+            if not isinstance(database, str) or not database:
+                raise AttributeError('"database" must be a non-empty string')
+            in_database = set(await self._database_metrics(database))
+            scope.names = (
+                in_database if scope.names is None else scope.names & in_database
+            )
+        return scope
+
+    @rpc_handler("metrics.resolve")
+    async def handle_metrics_resolve(
+        self,
+        from_token,
+        filter=None,
+        limit=200,
+        offset=0,
+        historic=True,
+        states=None,
+        archived=None,
+        hidden=None,
+        names=None,
+        database=None,
+        missing=None,
+        **body,
+    ):
+        self._validate_paging(limit, offset)
+        scope = await self._metadata_scope(
+            filter, historic, states, archived, hidden, names, database, missing
+        )
+
+        assert self.metadata_index is not None
+        ids = await self.metadata_index.resolve_ids(scope)
+        metrics = [
+            {"name": name, "metadata": metadata}
+            async for name, metadata in self.metadata_index.documents(
+                page(ids, limit, offset)
+            )
+        ]
+        return {"metrics": metrics, "total": len(ids)}
 
     @rpc_handler("metrics.suggest")
     async def handle_metrics_suggest(
-        self, from_token, field=None, filter=None, limit=100, **body
+        self,
+        from_token,
+        field=None,
+        filter=None,
+        limit=100,
+        historic=True,
+        states=None,
+        archived=None,
+        hidden=None,
+        names=None,
+        database=None,
+        missing=None,
+        **body,
     ):
         if not isinstance(field, str) or not field:
             raise AttributeError('"field" must be a non-empty string')
         if field not in self.SUGGESTABLE_FIELDS:
             raise AttributeError('field "{}" is not suggestable'.format(field))
 
-        if filter is None:
-            filter = {}
-        if not isinstance(filter, dict):
-            raise AttributeError('"filter" must be an object')
-        self._validate_filter_keys(filter)
+        self._validate_paging(limit)
+        scope = await self._metadata_scope(
+            filter, historic, states, archived, hidden, names, database, missing
+        )
 
-        if limit is not None and (not isinstance(limit, int) or limit < 0):
-            raise AttributeError('"limit" must be a non-negative integer or null')
-
-        selector = self._build_metadata_selector(filter_=filter)
-        counts = Counter()
-        async for doc in self._find_metadata(selector):
-            value = doc.json.get(field)
-            if value is None:
-                continue
-
-            counts[str(value)] += 1
-
-        values = [
-            {"value": value, "count": count}
-            for value, count in counts.most_common(limit)
-        ]
+        assert self.metadata_index is not None
+        values = await self.metadata_index.suggest(scope, field, limit)
         return {"field": field, "values": values}
+
+    COVERAGE_MAX_DOCUMENTS = 50000
+
+    @rpc_handler("metrics.coverage")
+    async def handle_metrics_coverage(
+        self,
+        from_token,
+        fields=None,
+        filter=None,
+        historic=True,
+        states=None,
+        archived=None,
+        hidden=None,
+        names=None,
+        database=None,
+        missing=None,
+        **body,
+    ):
+        """How many metrics have a value for each field, and how many distinct
+        values there are. Without fields, the suggestable fields are counted.
+        """
+        if fields is None:
+            fields = sorted(self.SUGGESTABLE_FIELDS)
+        if not isinstance(fields, list) or not all(
+            field in self.FILTERABLE_FIELDS for field in fields
+        ):
+            raise AttributeError('"fields" must be a list of filterable fields')
+        scope = await self._metadata_scope(
+            filter, historic, states, archived, hidden, names, database, missing
+        )
+        assert self.metadata_index is not None
+        return await self.metadata_index.coverage(
+            scope, fields, self.COVERAGE_MAX_DOCUMENTS
+        )
 
     @rpc_handler("metrics.search")
     async def handle_metrics_search(
@@ -689,6 +787,13 @@ class Manager(Agent):
         filter=None,
         limit=50,
         offset=0,
+        historic=True,
+        states=None,
+        archived=None,
+        hidden=None,
+        names=None,
+        database=None,
+        missing=None,
         **body,
     ):
         if not isinstance(query, str) or not query.strip():
@@ -707,40 +812,33 @@ class Manager(Agent):
                 "unknown searchable field(s): {}".format(", ".join(invalid_fields))
             )
 
-        if filter is None:
-            filter = {}
-        if not isinstance(filter, dict):
-            raise AttributeError('"filter" must be an object')
-        self._validate_filter_keys(filter)
-
-        if limit is not None and (not isinstance(limit, int) or limit < 0):
-            raise AttributeError('"limit" must be a non-negative integer or null')
-        if not isinstance(offset, int) or offset < 0:
-            raise AttributeError('"offset" must be a non-negative integer')
-
-        regex = self._build_text_regex(query, mode)
-        selector = self._build_metadata_selector(
-            filter_=filter,
-            search={"fields": fields, "regex": regex},
+        self._validate_paging(limit, offset)
+        scope = await self._metadata_scope(
+            filter, historic, states, archived, hidden, names, database, missing
         )
-        metrics = []
-        async for doc in self._find_metadata(selector, limit=limit, skip=offset):
-            matches = {
-                field: str(doc.json[field])
-                for field in fields
-                if doc.json.get(field) is not None
-            }
+        # case-insensitive in all modes; a regex can opt out with (?-i:...)
+        regex = re.compile(self._build_text_regex(query, mode), re.IGNORECASE)
 
-            metrics.append(
-                {
-                    "name": doc.id,
-                    "score": 1.0,
-                    "matches": matches,
-                    "metadata": doc.json,
-                }
+        assert self.metadata_index is not None
+        found = await self.metadata_index.search_ids(scope, fields, regex)
+        selected = page(found, limit, offset)
+        documents = {
+            name: metadata
+            async for name, metadata in self.metadata_index.documents(
+                [name for name, _ in selected]
             )
-
-        return {"metrics": metrics}
+        }
+        metrics = [
+            {
+                "name": name,
+                "score": 1.0,
+                "matches": matches,
+                "metadata": documents[name],
+            }
+            for name, matches in selected
+            if name in documents
+        ]
+        return {"metrics": metrics, "total": len(found)}
 
     @rpc_handler("get_metrics", "history.get_metrics")
     async def handle_get_metrics(
@@ -845,9 +943,12 @@ class Manager(Agent):
                         )
                     else:
                         raise NotImplementedError("hidden lookup not yet supported")
+                elif hidden is None:
+                    # return all metrics, regardless of historic or hidden
+                    endpoint = self.couchdb_db_metadata.view("components", "all")
                 else:
                     raise NotImplementedError(
-                        "non-historic infix lookup not yet supported"
+                        "non-historic infix lookup with hidden filter not yet supported"
                     )
             if format == "array":
                 metrics = [
