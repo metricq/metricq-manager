@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   lint:
-    name: black and isort
+    name: black, isort and mypy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -23,13 +23,15 @@ jobs:
           cache: pip
           cache-dependency-path: setup.cfg
 
-      # only the formatters: their configuration is in pyproject.toml, the
-      # package itself is not needed
-      - name: Install black and isort
-        run: pip install black isort
+      # mypy needs the dependencies; the configuration is in pyproject.toml
+      - name: Install
+        run: pip install ".[lint]"
 
       - name: black
         run: black --check --diff metricq_manager tests tools
 
       - name: isort
         run: isort --check-only --diff metricq_manager tests tools
+
+      - name: mypy
+        run: mypy

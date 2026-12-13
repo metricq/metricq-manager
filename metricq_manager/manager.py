@@ -1049,6 +1049,7 @@ class Manager(Agent):
     ) -> Tuple[DataQueueName, HreqQueueName, MetricList]:
         data_bindings, history_bindings = self.parse_db_bindings(bindings=metrics)
 
+        assert self.queue_manager is not None
         data_queue, history_queue = await self.queue_manager.db_declare_queues(
             db_token=db_token,
             data_bindings=data_bindings,
