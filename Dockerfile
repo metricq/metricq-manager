@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie AS builder
+FROM python:3.15-slim-trixie AS builder
 LABEL maintainer="mario.bielert@tu-dresden.de"
 
 RUN apt-get update \
@@ -15,7 +15,7 @@ WORKDIR /src
 RUN pip install --no-cache-dir '.'
 
 
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 LABEL maintainer="mario.bielert@tu-dresden.de"
 
 RUN useradd -m metricq
