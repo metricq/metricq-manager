@@ -459,10 +459,18 @@ class Manager(Agent):
         return response
 
     async def _source_register(self, from_token, **body):
+        try:
+            config = await self.read_config(from_token)
+        except NotFoundError as error:
+            raise NotFoundError(
+                f"No configuration found for {from_token!r}. "
+                "Create a document with this ID in the CouchDB config database."
+            ) from error
+
         response = {
             "dataServerAddress": self.data_server_address,
             "dataExchange": self.queue_manager.data_exchange,
-            "config": await self.read_config(from_token),
+            "config": config,
         }
         return response
 
